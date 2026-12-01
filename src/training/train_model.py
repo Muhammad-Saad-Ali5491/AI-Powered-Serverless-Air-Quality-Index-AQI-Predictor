@@ -32,7 +32,11 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src import config
-from src.features.feature_engineering import add_lag_and_rolling_features, regularize_hourly_grid
+from src.features.feature_engineering import (
+    add_lag_and_rolling_features,
+    add_time_features,
+    regularize_hourly_grid,
+)
 from src.features.feature_store import get_feature_store
 from src.training.evaluate import evaluate_predictions, is_better
 from src.utils.logging_utils import get_logger
@@ -55,6 +59,7 @@ def build_training_matrix(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame,
     missing at any requested horizon.
     """
     df = regularize_hourly_grid(df)
+    df = add_time_features(df)
     df[config.CITY_FEATURE] = df["city"].map(config.encode_city)
     df = add_lag_and_rolling_features(df)
 

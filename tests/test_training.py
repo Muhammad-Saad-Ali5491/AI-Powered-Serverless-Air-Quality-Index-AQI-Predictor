@@ -22,6 +22,8 @@ def test_live_style_timestamps_build_valid_hourly_targets():
             "timestamp": timestamps,
             "aqi": range(100),
             "temp": [None if index < 11 else index for index in range(100)],
+            "is_weekend": 1,
+            "day_of_week": 5,
         }
     )
 
@@ -36,6 +38,9 @@ def test_live_style_timestamps_build_valid_hourly_targets():
     assert y.iloc[0]["target_48h"] == 48
     assert y.iloc[0]["target_72h"] == 72
     assert X["temp"].isna().any()
+    friday = X.loc[pd.Timestamp("2026-01-02T00:00:00Z")]
+    assert friday["day_of_week"] == 4
+    assert friday["is_weekend"] == 0
 
 
 def test_ridge_and_random_forest_impute_missing_features_in_pipeline():
