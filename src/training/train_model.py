@@ -27,6 +27,8 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.multioutput import MultiOutputRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src import config
@@ -104,43 +106,63 @@ def time_based_split(X: pd.DataFrame, y: pd.DataFrame, test_size: float = 0.2):
 # Model builders
 # ---------------------------------------------------------------------------
 def train_ridge(X_train, y_train):
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X_train)
-    model = MultiOutputRegressor(Ridge(alpha=1.0, random_state=42))
-    model.fit(X_scaled, y_train)
-    return {"model": model, "scaler": scaler, "type": "ridge"}
+    model = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+            ("scaler", StandardScaler()),
+            ("model", MultiOutputRegressor(Ridge(alpha=1.0, random_state=42))),
+        ]
+    )
+    model.fit(X_train, y_train)
+    return {"model": model, "scaler": None, "imputer": None, "type": "ridge"}
 
 
 def train_random_forest(X_train, y_train):
     # Lightweight defaults so training finishes quickly on free CI / Streamlit
     # Cloud build environments (still strong enough for a good baseline).
-    model = MultiOutputRegressor(
-        RandomForestRegressor(
-            n_estimators=80,
-            max_depth=10,
-            min_samples_leaf=5,
-            n_jobs=-1,
-            random_state=42,
-        )
+    model = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+            (
+                "model",
+                MultiOutputRegressor(
+                    RandomForestRegressor(
+                        n_estimators=80,
+                        max_depth=10,
+                        min_samples_leaf=5,
+                        n_jobs=-1,
+                        random_state=42,
+                    )
+                ),
+            ),
+        ]
     )
     model.fit(X_train, y_train)
-    return {"model": model, "scaler": None, "type": "random_forest"}
+    return {"model": model, "scaler": None, "imputer": None, "type": "random_forest"}
 
 
 def train_extra_trees(X_train, y_train):
     """Train randomized trees, a strong low-bias tabular-data candidate."""
-    model = MultiOutputRegressor(
-        ExtraTreesRegressor(
-            n_estimators=60,
-            max_depth=10,
-            min_samples_leaf=5,
-            max_features=0.8,
-            n_jobs=-1,
-            random_state=42,
-        )
+    model = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+            (
+                "model",
+                MultiOutputRegressor(
+                    ExtraTreesRegressor(
+                        n_estimators=60,
+                        max_depth=10,
+                        min_samples_leaf=5,
+                        max_features=0.8,
+                        n_jobs=-1,
+                        random_state=42,
+                    )
+                ),
+            ),
+        ]
     )
     model.fit(X_train, y_train)
-    return {"model": model, "scaler": None, "type": "extra_trees"}
+    return {"model": model, "scaler": None, "imputer": None, "type": "extra_trees"}
 
 
 def train_hist_gradient_boosting(X_train, y_train):
@@ -182,8 +204,10 @@ def train_xgboost(X_train, y_train):
 def train_tensorflow(X_train, y_train, X_val=None, y_val=None, epochs: int = 30):
     import tensorflow as tf
 
+    imputer = SimpleImputer(strategy="median", keep_empty_features=True)
+    X_imputed = imputer.fit_transform(X_train)
     scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X_train)
+    X_scaled = scaler.fit_transform(X_imputed)
 
     tf.random.set_seed(42)
     model = tf.keras.Sequential(
@@ -201,7 +225,7 @@ def train_tensorflow(X_train, y_train, X_val=None, y_val=None, epochs: int = 30)
 
     val_data = None
     if X_val is not None and y_val is not None and len(X_val) > 0:
-        val_data = (scaler.transform(X_val), y_val)
+        val_data = (scaler.transform(imputer.transform(X_val)), y_val)
 
     callbacks = [tf.keras.callbacks.EarlyStopping(monitor="loss" if val_data is None else "val_loss",
                                                     patience=5, restore_best_weights=True)]
@@ -214,12 +238,14 @@ def train_tensorflow(X_train, y_train, X_val=None, y_val=None, epochs: int = 30)
         verbose=0,
         callbacks=callbacks,
     )
-    return {"model": model, "scaler": scaler, "type": "tensorflow"}
+    return {"model": model, "scaler": scaler, "imputer": imputer, "type": "tensorflow"}
 
 
 def predict_with(bundle: dict, X):
-    model, scaler = bundle["model"], bundle["scaler"]
-    X_in = scaler.transform(X) if scaler is not None else X
+    model, scaler = bundle["model"], bundle.get("scaler")
+    imputer = bundle.get("imputer")
+    X_in = imputer.transform(X) if imputer is not None else X
+    X_in = scaler.transform(X_in) if scaler is not None else X_in
     preds = model.predict(X_in)
     return np.asarray(preds)
 
@@ -254,6 +280,8 @@ def _save_model_artifact(bundle: dict, name: str) -> str:
         bundle["model"].save(path)
         if bundle["scaler"] is not None:
             joblib.dump(bundle["scaler"], MODELS_DIR / f"{name}_scaler.joblib")
+        if bundle.get("imputer") is not None:
+            joblib.dump(bundle["imputer"], MODELS_DIR / f"{name}_imputer.joblib")
     else:
         path = MODELS_DIR / f"{name}.joblib"
         joblib.dump(bundle, path, compress=3)
@@ -280,6 +308,11 @@ def _delete_model_artifact(artifact_name: str) -> None:
         else:
             prefix = artifact_name.removesuffix(".xgb.json")
             companion_names = [path.name for path in MODELS_DIR.glob(f"{prefix}_*.json")]
+    elif artifact_name.endswith(".keras"):
+        companion_names = [
+            artifact_name.replace(".keras", "_scaler.joblib"),
+            artifact_name.replace(".keras", "_imputer.joblib"),
+        ]
     artifact_path.unlink(missing_ok=True)
     for filename in companion_names:
         (MODELS_DIR / filename).unlink(missing_ok=True)
@@ -300,6 +333,7 @@ def _prune_stale_artifacts(champion_artifact: str) -> None:
     keep_names = {champion_artifact}
     if champion_artifact.endswith(".keras"):
         keep_names.add(champion_artifact.replace(".keras", "_scaler.joblib"))
+        keep_names.add(champion_artifact.replace(".keras", "_imputer.joblib"))
     if champion_artifact.endswith(".xgb.json"):
         manifest = json.loads((MODELS_DIR / champion_artifact).read_text())
         keep_names.update(manifest.get("estimators", []))

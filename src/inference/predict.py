@@ -55,8 +55,10 @@ def _load_champion_cached(registry_mtime_ns: int):
         import tensorflow as tf
         model = tf.keras.models.load_model(MODELS_DIR / artifact)
         scaler_path = MODELS_DIR / artifact.replace(".keras", "_scaler.joblib")
+        imputer_path = MODELS_DIR / artifact.replace(".keras", "_imputer.joblib")
         scaler = joblib.load(scaler_path) if scaler_path.exists() else None
-        bundle = {"model": model, "scaler": scaler, "type": "tensorflow"}
+        imputer = joblib.load(imputer_path) if imputer_path.exists() else None
+        bundle = {"model": model, "scaler": scaler, "imputer": imputer, "type": "tensorflow"}
     else:
         try:
             bundle = joblib.load(MODELS_DIR / artifact)
@@ -79,7 +81,9 @@ def load_champion():
 
 def _predict_raw(bundle: dict, X: pd.DataFrame) -> np.ndarray:
     scaler = bundle.get("scaler")
-    X_in = scaler.transform(X) if scaler is not None else X
+    imputer = bundle.get("imputer")
+    X_in = imputer.transform(X) if imputer is not None else X
+    X_in = scaler.transform(X_in) if scaler is not None else X_in
     return np.asarray(bundle["model"].predict(X_in))
 
 
@@ -104,9 +108,7 @@ def forecast_city(city_name: str) -> dict:
     if missing:
         raise ValueError(f"Latest feature row for {city.name} is missing columns: {missing}")
 
-    # Impute any remaining NaNs (e.g. weather features on historical-only rows)
-    # with 0 so the model always receives a complete numeric vector.
-    X = pd.DataFrame([latest[feature_cols]]).fillna(0)
+    X = pd.DataFrame([latest[feature_cols]])
     preds = _predict_raw(bundle, X)[0]
     preds = np.clip(preds, 0, 500)
 

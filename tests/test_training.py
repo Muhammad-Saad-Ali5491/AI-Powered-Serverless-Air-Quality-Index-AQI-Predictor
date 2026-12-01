@@ -1,6 +1,13 @@
 import pandas as pd
+import numpy as np
+from sklearn.pipeline import Pipeline
 
-from src.training.train_model import build_training_matrix, time_based_split
+from src.training.train_model import (
+    build_training_matrix,
+    time_based_split,
+    train_random_forest,
+    train_ridge,
+)
 
 
 def test_live_style_timestamps_build_valid_hourly_targets():
@@ -12,7 +19,7 @@ def test_live_style_timestamps_build_valid_hourly_targets():
             "city": "Lahore",
             "timestamp": timestamps,
             "aqi": range(100),
-            "temp": range(100),
+            "temp": [None if index < 11 else index for index in range(100)],
         }
     )
 
@@ -24,6 +31,21 @@ def test_live_style_timestamps_build_valid_hourly_targets():
     assert y.iloc[0]["target_24h"] == 24
     assert y.iloc[0]["target_48h"] == 48
     assert y.iloc[0]["target_72h"] == 72
+    assert X["temp"].isna().any()
+
+
+def test_ridge_and_random_forest_impute_missing_features_in_pipeline():
+    X = pd.DataFrame(
+        {"weather": [np.nan, *range(1, 20)], "signal": range(20)}
+    )
+    y = pd.DataFrame({"24h": range(20), "48h": range(20), "72h": range(20)})
+
+    for trainer in (train_ridge, train_random_forest):
+        bundle = trainer(X, y)
+
+        assert isinstance(bundle["model"], Pipeline)
+        assert "imputer" in bundle["model"].named_steps
+        assert np.isfinite(bundle["model"].predict(X)).all()
 
 
 def test_time_split_keeps_all_test_timestamps_after_train_window():

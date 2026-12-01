@@ -50,23 +50,37 @@ def explain_model(city: str | None = None, sample_size: int = 200) -> dict:
         raise ValueError("No feature data available to explain.")
 
     df = df.sort_values("timestamp") if "timestamp" in df.columns else df
-    X = df[feature_cols].apply(pd.to_numeric, errors="coerce").fillna(0)
+    X = df[feature_cols].apply(pd.to_numeric, errors="coerce")
     latest = X.iloc[[-1]]
     if len(X) > sample_size:
         X = pd.concat([X.iloc[:-1].sample(sample_size - 1, random_state=42), latest])
 
-    scaler = bundle.get("scaler")
-    X_model_input = scaler.transform(X) if scaler is not None else X.values
+    X_model_input = X
+    model = bundle["model"]
+    pipeline_steps = getattr(model, "named_steps", {})
+    if pipeline_steps:
+        for name, transformer in pipeline_steps.items():
+            if name == "model":
+                model = transformer
+                break
+            X_model_input = transformer.transform(X_model_input)
+    else:
+        imputer = bundle.get("imputer")
+        scaler = bundle.get("scaler")
+        if imputer is not None:
+            X_model_input = imputer.transform(X_model_input)
+        if scaler is not None:
+            X_model_input = scaler.transform(X_model_input)
 
     model_type = bundle["type"]
 
     if model_type in {"random_forest", "extra_trees", "hist_gradient_boosting", "xgboost"}:
         # MultiOutputRegressor wraps one estimator per horizon; explain 24h.
-        estimator = bundle["model"].estimators_[0]
+        estimator = model.estimators_[0]
         explainer = shap.TreeExplainer(estimator)
         shap_values = explainer.shap_values(X_model_input, check_additivity=False)
     elif model_type == "ridge":
-        estimator = bundle["model"].estimators_[0]
+        estimator = model.estimators_[0]
         explainer = shap.LinearExplainer(estimator, X_model_input)
         shap_values = explainer.shap_values(X_model_input)
     else:  # tensorflow — use a fast, sampled KernelExplainer
