@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.training.train_model import build_training_matrix
+from src.training.train_model import build_training_matrix, time_based_split
 
 
 def test_live_style_timestamps_build_valid_hourly_targets():
@@ -24,3 +24,18 @@ def test_live_style_timestamps_build_valid_hourly_targets():
     assert y.iloc[0]["target_24h"] == 24
     assert y.iloc[0]["target_48h"] == 48
     assert y.iloc[0]["target_72h"] == 72
+
+
+def test_time_split_keeps_all_test_timestamps_after_train_window():
+    timestamps = pd.date_range("2026-01-01", periods=200, freq="h", tz="UTC")
+    X = pd.DataFrame({"value": range(len(timestamps))}, index=timestamps)
+    y = X.copy()
+
+    X_train, X_test, y_train, y_test = time_based_split(X, y)
+
+    assert not X_train.empty
+    assert not X_test.empty
+    assert X_train.index.max() < X_test.index.min()
+    assert X_test.index.min() - X_train.index.max() >= pd.Timedelta(hours=72)
+    assert y_train.index.equals(X_train.index)
+    assert y_test.index.equals(X_test.index)

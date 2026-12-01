@@ -77,9 +77,27 @@ def build_training_matrix(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame,
 
 
 def time_based_split(X: pd.DataFrame, y: pd.DataFrame, test_size: float = 0.2):
-    n = len(X)
-    split_idx = int(n * (1 - test_size))
-    return X.iloc[:split_idx], X.iloc[split_idx:], y.iloc[:split_idx], y.iloc[split_idx:]
+    if not isinstance(X.index, pd.DatetimeIndex):
+        raise ValueError("X must have a DatetimeIndex to perform a time-based split.")
+    if not 0 < test_size < 1:
+        raise ValueError("test_size must be between 0 and 1.")
+
+    timestamps = pd.Series(X.index.unique()).sort_values()
+    cutoff = timestamps.quantile(1 - test_size)
+    train_end = cutoff - pd.Timedelta(hours=72)
+    train_mask = X.index < train_end
+    test_mask = X.index >= cutoff
+    logger.info(
+        "Global timestamp cutoff: %s (train before %s; 72h gap)",
+        cutoff.isoformat(),
+        train_end.isoformat(),
+    )
+    return (
+        X.loc[train_mask],
+        X.loc[test_mask],
+        y.loc[train_mask],
+        y.loc[test_mask],
+    )
 
 
 # ---------------------------------------------------------------------------
