@@ -173,17 +173,25 @@ def train_extra_trees(X_train, y_train):
 
 def train_hist_gradient_boosting(X_train, y_train):
     """Train sklearn's efficient histogram gradient-boosting candidate."""
-    model = MultiOutputRegressor(
-        HistGradientBoostingRegressor(
-            max_iter=180,
-            learning_rate=0.06,
-            max_leaf_nodes=31,
-            l2_regularization=1.0,
-            random_state=42,
-        )
+    model = Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+            (
+                "model",
+                MultiOutputRegressor(
+                    HistGradientBoostingRegressor(
+                        max_iter=180,
+                        learning_rate=0.06,
+                        max_leaf_nodes=31,
+                        l2_regularization=1.0,
+                        random_state=42,
+                    )
+                ),
+            ),
+        ]
     )
     model.fit(X_train, y_train)
-    return {"model": model, "scaler": None, "type": "hist_gradient_boosting"}
+    return {"model": model, "scaler": None, "imputer": None, "type": "hist_gradient_boosting"}
 
 
 def train_xgboost(X_train, y_train):

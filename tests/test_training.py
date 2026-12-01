@@ -7,6 +7,7 @@ from src.training.train_model import (
     _should_promote_candidate,
     build_training_matrix,
     time_based_split,
+    train_hist_gradient_boosting,
     train_random_forest,
     train_ridge,
 )
@@ -45,11 +46,15 @@ def test_live_style_timestamps_build_valid_hourly_targets():
 
 def test_ridge_and_random_forest_impute_missing_features_in_pipeline():
     X = pd.DataFrame(
-        {"weather": [np.nan, *range(1, 20)], "signal": range(20)}
+        {
+            "weather": [np.nan, *range(1, 20)],
+            "signal": range(20),
+            "unavailable": np.nan,
+        }
     )
     y = pd.DataFrame({"24h": range(20), "48h": range(20), "72h": range(20)})
 
-    for trainer in (train_ridge, train_random_forest):
+    for trainer in (train_ridge, train_random_forest, train_hist_gradient_boosting):
         bundle = trainer(X, y)
 
         assert isinstance(bundle["model"], Pipeline)
