@@ -104,6 +104,8 @@ def forecast_city(city_name: str) -> dict:
 
     bundle, champion = load_champion()
     feature_cols = champion["feature_columns"]
+    latest = latest.copy()
+    latest[config.CITY_FEATURE] = config.encode_city(city.name)
     missing = [c for c in feature_cols if c not in latest.index]
     if missing:
         raise ValueError(f"Latest feature row for {city.name} is missing columns: {missing}")

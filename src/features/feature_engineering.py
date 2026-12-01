@@ -107,6 +107,7 @@ def add_lag_and_rolling_features(df: pd.DataFrame, group_col: str = "city", time
 def build_feature_table(raw_df: pd.DataFrame) -> pd.DataFrame:
     """Full pipeline: raw rows -> engineered feature table ready for the feature store."""
     df = regularize_hourly_grid(raw_df)
+    df[config.CITY_FEATURE] = df["city"].map(config.encode_city)
     df = add_time_features(df)
     df = add_aqi_column(df)
     df = add_lag_and_rolling_features(df)

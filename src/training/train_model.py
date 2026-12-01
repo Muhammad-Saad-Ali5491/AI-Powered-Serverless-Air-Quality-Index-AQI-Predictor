@@ -55,6 +55,7 @@ def build_training_matrix(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame,
     missing at any requested horizon.
     """
     df = regularize_hourly_grid(df)
+    df[config.CITY_FEATURE] = df["city"].map(config.encode_city)
     df = add_lag_and_rolling_features(df)
 
     feature_cols = [c for c in config.ALL_FEATURES if c in df.columns]

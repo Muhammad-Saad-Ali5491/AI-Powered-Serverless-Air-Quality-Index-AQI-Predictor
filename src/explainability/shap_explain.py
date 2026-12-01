@@ -12,6 +12,7 @@ import shap
 
 from src.inference.predict import load_champion
 from src.features.feature_store import get_feature_store
+from src import config
 from src.utils.logging_utils import get_logger
 
 logger = get_logger(__name__)
@@ -49,6 +50,7 @@ def explain_model(city: str | None = None, sample_size: int = 200) -> dict:
     if df.empty:
         raise ValueError("No feature data available to explain.")
 
+    df[config.CITY_FEATURE] = df["city"].map(config.encode_city)
     df = df.sort_values("timestamp") if "timestamp" in df.columns else df
     X = df[feature_cols].apply(pd.to_numeric, errors="coerce")
     latest = X.iloc[[-1]]

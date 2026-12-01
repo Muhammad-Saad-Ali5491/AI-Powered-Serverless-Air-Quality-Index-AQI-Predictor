@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 from sklearn.pipeline import Pipeline
 
+from src import config
 from src.training.train_model import (
     build_training_matrix,
     time_based_split,
@@ -26,8 +27,10 @@ def test_live_style_timestamps_build_valid_hourly_targets():
     X, y, feature_columns = build_training_matrix(df)
 
     assert "temp" in feature_columns
+    assert config.CITY_FEATURE in feature_columns
     assert len(X) == 28
     assert X.index[0] == pd.Timestamp("2026-01-01T10:00:00Z")
+    assert X.iloc[0][config.CITY_FEATURE] == config.encode_city("Lahore")
     assert y.iloc[0]["target_24h"] == 24
     assert y.iloc[0]["target_48h"] == 48
     assert y.iloc[0]["target_72h"] == 72

@@ -89,6 +89,8 @@ CITIES = [
 ]
 
 CITY_NAMES = [c.name for c in CITIES]
+CITY_FEATURE = "city_code"
+CITY_ENCODING = {city.name.casefold(): index for index, city in enumerate(CITIES)}
 
 
 def get_city(name: str) -> City:
@@ -96,6 +98,14 @@ def get_city(name: str) -> City:
         if c.name.lower() == name.lower():
             return c
     raise ValueError(f"Unknown city '{name}'. Available: {CITY_NAMES}")
+
+
+def encode_city(name: str) -> int:
+    """Return the stable numeric feature code for a configured city."""
+    try:
+        return CITY_ENCODING[name.casefold()]
+    except KeyError as exc:
+        raise ValueError(f"Unknown city '{name}'. Available: {CITY_NAMES}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -132,4 +142,4 @@ DERIVED_FEATURES = [
 ]
 TARGET_COLUMN = "aqi"
 
-ALL_FEATURES = TIME_FEATURES + WEATHER_FEATURES + POLLUTANT_FEATURES + DERIVED_FEATURES
+ALL_FEATURES = TIME_FEATURES + [CITY_FEATURE] + WEATHER_FEATURES + POLLUTANT_FEATURES + DERIVED_FEATURES
