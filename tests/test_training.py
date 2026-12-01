@@ -1,10 +1,16 @@
 import pandas as pd
 import numpy as np
+import json
+import logging
 from sklearn.pipeline import Pipeline
 
 from src import config
 from src.training.train_model import (
+    _data_fingerprint,
+    _load_registry,
+    _retain_recent_runs,
     _should_promote_candidate,
+    _warn_if_duplicate_fingerprint,
     build_training_matrix,
     time_based_split,
     train_hist_gradient_boosting,
@@ -129,3 +135,52 @@ def test_champion_promotes_automatically_when_schema_or_artifact_changed(
     assert _should_promote_candidate(
         candidate_metrics, champion, ["feature"], X_test, y_test
     )
+
+
+def test_data_fingerprint_is_stable_for_timestamp_order():
+    first = pd.DataFrame(
+        {"timestamp": ["2026-01-02T00:00:00Z", "2026-01-01T00:00:00Z"]}
+    )
+    second = first.iloc[::-1].reset_index(drop=True)
+
+    fingerprint = _data_fingerprint(first)
+
+    assert fingerprint == _data_fingerprint(second)
+    assert fingerprint["row_count"] == 2
+    assert fingerprint["min_timestamp"] == "2026-01-01T00:00:00+00:00"
+    assert fingerprint["max_timestamp"] == "2026-01-02T00:00:00+00:00"
+
+
+def test_registry_warns_for_identical_previous_fingerprint(caplog):
+    fingerprint = _data_fingerprint(
+        pd.DataFrame({"timestamp": ["2026-01-01T00:00:00Z"]})
+    )
+    registry = {"runs": [{"run_id": "previous", "data_fingerprint": fingerprint}]}
+
+    with caplog.at_level(logging.WARNING, logger="src.training.train_model"):
+        _warn_if_duplicate_fingerprint(registry, fingerprint)
+
+    assert "matches previous run previous" in caplog.text
+
+
+def test_registry_retains_last_twenty_runs_and_older_champion():
+    runs = [{"run_id": f"run-{index}"} for index in range(25)]
+    registry = {"runs": runs, "champion": runs[1]}
+
+    _retain_recent_runs(registry)
+
+    assert len(registry["runs"]) == 21
+    assert registry["runs"][0]["run_id"] == "run-1"
+    assert [run["run_id"] for run in registry["runs"][1:]] == [
+        f"run-{index}" for index in range(5, 25)
+    ]
+
+
+def test_old_registry_without_fingerprints_still_loads(tmp_path, monkeypatch):
+    import src.training.train_model as training
+
+    path = tmp_path / "registry.json"
+    path.write_text(json.dumps({"runs": [{"run_id": "legacy"}], "champion": None}))
+    monkeypatch.setattr(training, "REGISTRY_PATH", path)
+
+    assert _load_registry()["runs"] == [{"run_id": "legacy"}]

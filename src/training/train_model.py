@@ -17,6 +17,7 @@ Run:  python -m src.training.train_model
 """
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 import platform
 from datetime import datetime, timezone
@@ -46,6 +47,7 @@ logger = get_logger(__name__)
 
 REGISTRY_PATH = MODELS_DIR / "registry.json"
 HORIZONS_HOURS = [24, 48, 72]
+MAX_REGISTRY_RUNS = 20
 
 
 # ---------------------------------------------------------------------------
@@ -273,6 +275,42 @@ def _load_registry() -> dict:
     return {"runs": [], "champion": None}
 
 
+def _data_fingerprint(df: pd.DataFrame) -> dict:
+    timestamps = pd.to_datetime(df["timestamp"], utc=True, errors="coerce").dropna().sort_values()
+    canonical_timestamps = "\n".join(timestamps.astype("int64").astype(str))
+    return {
+        "row_count": int(len(df)),
+        "min_timestamp": timestamps.min().isoformat() if not timestamps.empty else None,
+        "max_timestamp": timestamps.max().isoformat() if not timestamps.empty else None,
+        "timestamp_hash": hashlib.sha256(canonical_timestamps.encode("utf-8")).hexdigest(),
+    }
+
+
+def _warn_if_duplicate_fingerprint(registry: dict, fingerprint: dict) -> None:
+    runs = registry.get("runs", [])
+    if runs and runs[-1].get("data_fingerprint") == fingerprint:
+        logger.warning(
+            "Training data fingerprint matches previous run %s; the feature data has not changed.",
+            runs[-1].get("run_id", "unknown"),
+        )
+
+
+def _retain_recent_runs(registry: dict, max_runs: int = MAX_REGISTRY_RUNS) -> dict:
+    runs = registry.get("runs", [])
+    recent_runs = runs[-max_runs:]
+    champion = registry.get("champion")
+    if champion is not None:
+        champion_id = champion.get("run_id")
+        if not any(run.get("run_id") == champion_id for run in recent_runs):
+            champion_run = next(
+                (run for run in runs if run.get("run_id") == champion_id),
+                champion,
+            )
+            recent_runs = [champion_run, *recent_runs]
+    registry["runs"] = recent_runs
+    return registry
+
+
 def _load_model_artifact(champion: dict) -> dict:
     artifact_name = champion["artifact"]
     model_type = champion["model_type"]
@@ -479,6 +517,8 @@ def run_training(df: pd.DataFrame | None = None, epochs: int = 30, prune_stale_a
     artifact_name = _save_model_artifact(best_bundle, run_id)
 
     registry = _load_registry()
+    data_fingerprint = _data_fingerprint(df)
+    _warn_if_duplicate_fingerprint(registry, data_fingerprint)
     run_record = {
         "run_id": run_id,
         "timestamp": timestamp,
@@ -490,6 +530,7 @@ def run_training(df: pd.DataFrame | None = None, epochs: int = 30, prune_stale_a
         "n_train_rows": len(X_train),
         "n_test_rows": len(X_test),
         "python_platform": platform.platform(),
+        "data_fingerprint": data_fingerprint,
     }
     registry["runs"].append(run_record)
 
@@ -514,6 +555,7 @@ def run_training(df: pd.DataFrame | None = None, epochs: int = 30, prune_stale_a
         _delete_model_artifact(artifact_name)
         run_record["artifact"] = None
 
+    _retain_recent_runs(registry)
     _save_registry(registry)
 
     if prune_stale_artifacts:
