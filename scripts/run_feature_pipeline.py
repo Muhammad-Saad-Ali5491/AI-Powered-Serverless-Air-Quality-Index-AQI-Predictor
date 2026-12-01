@@ -25,6 +25,12 @@ from src.utils.logging_utils import get_logger
 logger = get_logger(__name__)
 
 
+def _select_new_rows(feature_df: pd.DataFrame, raw_df: pd.DataFrame) -> pd.DataFrame:
+    feature_timestamps = pd.to_datetime(feature_df["timestamp"], utc=True).dt.floor("h")
+    snapshot_timestamps = pd.to_datetime(raw_df["timestamp"], utc=True).dt.floor("h")
+    return feature_df.loc[feature_timestamps.isin(snapshot_timestamps)]
+
+
 def run() -> pd.DataFrame:
     if not config.OPENWEATHER_API_KEY:
         logger.error("OPENWEATHER_API_KEY is not set — cannot fetch live data.")
@@ -53,7 +59,7 @@ def run() -> pd.DataFrame:
 
     feature_df = build_feature_table(combined_raw)
     # Only write back the newly-computed rows that match this run's timestamps
-    new_rows = feature_df[feature_df["timestamp"].isin(pd.to_datetime(raw_df["timestamp"], utc=True))]
+    new_rows = _select_new_rows(feature_df, raw_df)
     store.write_features(new_rows)
 
     logger.info("Feature pipeline run complete: %d new rows written.", len(new_rows))

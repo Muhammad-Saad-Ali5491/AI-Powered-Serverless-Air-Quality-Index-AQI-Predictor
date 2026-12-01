@@ -14,6 +14,7 @@ from src.features.feature_engineering import (
     add_lag_and_rolling_features,
     build_feature_table,
 )
+from scripts.run_feature_pipeline import _select_new_rows
 
 
 def make_raw_df(n_hours=100, city="Lahore"):
@@ -90,6 +91,22 @@ def test_30_hour_gap_keeps_24_hour_lag_missing():
     after_gap = features.loc[features["timestamp"] == pd.Timestamp("2026-01-02T16:00:00Z")].iloc[0]
 
     assert pd.isna(after_gap["aqi_lag_24h"])
+
+
+def test_feature_pipeline_selects_live_rows_after_hour_flooring():
+    feature_df = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(
+                ["2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z"], utc=True
+            ),
+            "aqi": [50, 60],
+        }
+    )
+    raw_df = pd.DataFrame({"timestamp": ["2026-01-01T10:31:36.718Z"]})
+
+    selected = _select_new_rows(feature_df, raw_df)
+
+    assert selected["aqi"].tolist() == [50]
 
 
 def test_build_feature_table_end_to_end_no_nans_in_target():
