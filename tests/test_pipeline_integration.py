@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
+import numpy as np
 
 from src import config
 from src.features.feature_engineering import build_feature_table
@@ -21,7 +22,7 @@ from src.training.train_model import (
     _prune_stale_artifacts,
     MODELS_DIR,
 )
-from src.inference.predict import forecast_city, ModelNotTrainedError
+from src.inference.predict import forecast_city, load_champion, ModelNotTrainedError
 from src.features.feature_store import LocalFeatureStore
 from scripts.generate_synthetic_data import generate_raw_history
 
@@ -99,6 +100,60 @@ def test_inference_raises_for_city_with_no_data(trained_pipeline):
 def test_inference_raises_meaningful_error_for_unknown_city(trained_pipeline):
     with pytest.raises(ValueError):
         forecast_city("Not A Real City")
+
+
+def test_inference_prediction_is_finite_with_missing_weather(trained_pipeline, monkeypatch):
+    from src.inference import predict
+
+    store = get_feature_store()
+    latest = store.get_latest("Lahore").copy()
+    latest[config.WEATHER_FEATURES] = np.nan
+
+    class StoreWithMissingWeather:
+        def get_latest(self, city):
+            return latest
+
+    monkeypatch.setattr(predict, "get_feature_store", lambda: StoreWithMissingWeather())
+
+    result = forecast_city("Lahore")
+
+    assert result["city"] == "Lahore"
+    assert [entry["horizon_hours"] for entry in result["forecast"]] == [24, 48, 72]
+    assert np.isfinite([entry["predicted_aqi"] for entry in result["forecast"]]).all()
+
+
+def test_shap_explanation_supports_city_feature_and_missing_weather(
+    trained_pipeline, monkeypatch
+):
+    from src.explainability import shap_explain
+
+    bundle, champion = load_champion()
+    features = get_feature_store().read_features(city="Lahore")
+    features[config.WEATHER_FEATURES] = np.nan
+
+    class StoreWithMissingWeather:
+        def read_features(self, city=None):
+            if city:
+                return features[features["city"] == city].copy()
+            return features.copy()
+
+    monkeypatch.setattr(shap_explain, "get_feature_store", lambda: StoreWithMissingWeather())
+    monkeypatch.setattr(shap_explain, "load_champion", lambda: (bundle, champion))
+
+    explanation = shap_explain.explain_model(city="Lahore", sample_size=20)
+
+    assert set(explanation) == {
+        "model_type",
+        "horizon",
+        "feature_importance",
+        "contributions",
+    }
+    assert config.CITY_FEATURE in {
+        item["feature"] for item in explanation["feature_importance"]
+    }
+    assert np.isfinite(
+        [item["mean_abs_shap"] for item in explanation["feature_importance"]]
+    ).all()
 
 
 def test_stale_model_artifacts_are_pruned_after_training(trained_pipeline):

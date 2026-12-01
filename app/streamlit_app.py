@@ -351,18 +351,32 @@ def render_all_cities_overview():
     for c in config.CITY_NAMES:
         try:
             r = _load_forecast(c)
-            row = {"City": c, "Current AQI": r["current_aqi"], "Category": r["current_category"]}
+            row = {
+                "City": c,
+                "Current AQI": r["current_aqi"],
+                "Category": r["current_category"],
+                "+24h Category": "N/A",
+            }
             for f in r["forecast"]:
                 row[f"+{f['horizon_hours']}h"] = f["predicted_aqi"]
+                if f["horizon_hours"] == 24:
+                    row["+24h Category"] = f["category"]
             rows.append(row)
         except Exception:
-            rows.append({"City": c, "Current AQI": "N/A", "Category": "N/A"})
+            rows.append(
+                {
+                    "City": c,
+                    "Current AQI": "N/A",
+                    "Category": "N/A",
+                    "+24h Category": "N/A",
+                }
+            )
     overview_df = pd.DataFrame(rows)
     chart_df = overview_df[pd.to_numeric(overview_df["+24h"], errors="coerce").notna()].copy()
     if not chart_df.empty:
         chart_df["+24h"] = pd.to_numeric(chart_df["+24h"])
         chart_df = chart_df.sort_values("+24h")
-        fig = px.bar(chart_df, x="+24h", y="City", orientation="h", color="Category", text="+24h", color_discrete_map=AQI_COLORS)
+        fig = px.bar(chart_df, x="+24h", y="City", orientation="h", color="+24h Category", text="+24h", color_discrete_map=AQI_COLORS)
         fig.update_traces(textposition="outside", marker_line_width=0)
         fig.update_layout(height=390, margin=dict(l=8, r=35, t=12, b=8), xaxis_title="Predicted AQI in 24 hours", yaxis_title=None, plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)", legend_title=None)
         st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
