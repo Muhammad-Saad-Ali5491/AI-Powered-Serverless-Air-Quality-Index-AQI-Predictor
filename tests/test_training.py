@@ -4,6 +4,7 @@ from sklearn.pipeline import Pipeline
 
 from src import config
 from src.training.train_model import (
+    _should_promote_candidate,
     build_training_matrix,
     time_based_split,
     train_random_forest,
@@ -64,3 +65,57 @@ def test_time_split_keeps_all_test_timestamps_after_train_window():
     assert X_test.index.min() - X_train.index.max() >= pd.Timedelta(hours=72)
     assert y_train.index.equals(X_train.index)
     assert y_test.index.equals(X_test.index)
+
+
+def test_champion_promotion_reuses_new_test_window_and_allows_one_percent_regression(
+    tmp_path, monkeypatch
+):
+    import src.training.train_model as training
+
+    monkeypatch.setattr(training, "MODELS_DIR", tmp_path)
+    artifact = tmp_path / "champion.joblib"
+    artifact.write_bytes(b"existing")
+
+    class ExistingModel:
+        def predict(self, X):
+            return np.full((len(X), 3), 10.0)
+
+    monkeypatch.setattr(
+        training,
+        "_load_model_artifact",
+        lambda champion: {"model": ExistingModel(), "scaler": None, "type": "xgboost"},
+    )
+    champion = {"artifact": artifact.name, "feature_columns": ["feature"]}
+    X_test = pd.DataFrame({"feature": [0.0, 1.0]})
+    y_test = pd.DataFrame(np.zeros((2, 3)), columns=["24h", "48h", "72h"])
+
+    assert _should_promote_candidate(
+        {"overall": {"rmse": 10.05}}, champion, ["feature"], X_test, y_test
+    )
+    assert not _should_promote_candidate(
+        {"overall": {"rmse": 10.2}}, champion, ["feature"], X_test, y_test
+    )
+
+
+def test_champion_promotes_automatically_when_schema_or_artifact_changed(
+    tmp_path, monkeypatch
+):
+    import src.training.train_model as training
+
+    monkeypatch.setattr(training, "MODELS_DIR", tmp_path)
+    champion = {"artifact": "missing.joblib", "feature_columns": ["feature"]}
+    X_test = pd.DataFrame({"feature": [1.0]})
+    y_test = pd.DataFrame({"24h": [0.0]})
+    candidate_metrics = {"overall": {"rmse": 100.0}}
+
+    assert _should_promote_candidate(
+        candidate_metrics, champion, ["feature"], X_test, y_test
+    )
+
+    artifact = tmp_path / "existing.joblib"
+    artifact.write_bytes(b"existing")
+    champion["artifact"] = artifact.name
+    champion["feature_columns"] = ["old_feature"]
+    assert _should_promote_candidate(
+        candidate_metrics, champion, ["feature"], X_test, y_test
+    )

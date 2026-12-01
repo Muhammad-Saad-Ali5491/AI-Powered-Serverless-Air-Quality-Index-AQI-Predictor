@@ -260,6 +260,70 @@ def _load_registry() -> dict:
     return {"runs": [], "champion": None}
 
 
+def _load_model_artifact(champion: dict) -> dict:
+    artifact_name = champion["artifact"]
+    model_type = champion["model_type"]
+    if model_type == "xgboost" and artifact_name.endswith(".xgb.json"):
+        import xgboost as xgb
+        from src.training.xgboost_native import NativeXGBoostMultiOutput
+
+        manifest = json.loads((MODELS_DIR / artifact_name).read_text())
+        estimators = []
+        for filename in manifest["estimators"]:
+            booster = xgb.Booster()
+            booster.load_model(MODELS_DIR / filename)
+            estimators.append(booster)
+        return {"model": NativeXGBoostMultiOutput(estimators), "scaler": None, "type": "xgboost"}
+    if model_type == "tensorflow":
+        import tensorflow as tf
+
+        model = tf.keras.models.load_model(MODELS_DIR / artifact_name)
+        scaler_path = MODELS_DIR / artifact_name.replace(".keras", "_scaler.joblib")
+        imputer_path = MODELS_DIR / artifact_name.replace(".keras", "_imputer.joblib")
+        return {
+            "model": model,
+            "scaler": joblib.load(scaler_path) if scaler_path.exists() else None,
+            "imputer": joblib.load(imputer_path) if imputer_path.exists() else None,
+            "type": "tensorflow",
+        }
+    return joblib.load(MODELS_DIR / artifact_name)
+
+
+def _should_promote_candidate(
+    candidate_metrics: dict,
+    current_champion: dict | None,
+    feature_columns: list[str],
+    X_test: pd.DataFrame,
+    y_test: pd.DataFrame,
+) -> bool:
+    if current_champion is None:
+        return True
+    if current_champion.get("feature_columns") != feature_columns:
+        logger.info("Promoting model because champion feature columns differ.")
+        return True
+
+    artifact = current_champion.get("artifact")
+    if not artifact or not (MODELS_DIR / artifact).exists():
+        logger.info("Promoting model because the current champion artifact is missing.")
+        return True
+
+    current_bundle = _load_model_artifact(current_champion)
+    current_metrics = evaluate_predictions(
+        y_test.values,
+        predict_with(current_bundle, X_test),
+    )
+    current_rmse = current_metrics["overall"]["rmse"]
+    candidate_rmse = candidate_metrics["overall"]["rmse"]
+    promote = candidate_rmse <= current_rmse * 1.01
+    logger.info(
+        "Current champion test RMSE=%.3f | candidate RMSE=%.3f | promote=%s",
+        current_rmse,
+        candidate_rmse,
+        promote,
+    )
+    return promote
+
+
 def _save_registry(registry: dict) -> None:
     REGISTRY_PATH.write_text(json.dumps(registry, indent=2, default=str))
 
@@ -417,9 +481,12 @@ def run_training(df: pd.DataFrame | None = None, epochs: int = 30, prune_stale_a
     registry["runs"].append(run_record)
 
     current_champion = registry.get("champion")
-    promoted = current_champion is None or is_better(
+    promoted = _should_promote_candidate(
         best_metrics,
-        current_champion.get("metrics", {}).get(current_champion.get("model_type")),
+        current_champion,
+        feature_cols,
+        X_test,
+        y_test,
     )
     if promoted:
         registry["champion"] = run_record
