@@ -30,6 +30,7 @@ from sklearn.multioutput import MultiOutputRegressor
 from sklearn.preprocessing import StandardScaler
 
 from src import config
+from src.features.feature_engineering import add_lag_and_rolling_features, regularize_hourly_grid
 from src.features.feature_store import get_feature_store
 from src.training.evaluate import evaluate_predictions, is_better
 from src.utils.logging_utils import get_logger
@@ -48,43 +49,30 @@ def build_training_matrix(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame,
     """
     Create the (X, y) supervised-learning matrix: for every row, y is the
     AQI `h` hours later, for h in HORIZONS_HOURS, computed per-city on a
-    time-sorted series. Rows without a full 72h future window are dropped.
+    time-sorted hourly series. Rows are dropped only if a future target is
+    missing at any requested horizon.
     """
-    df = df.copy()
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
-    df = df.sort_values(["city", "timestamp"]).reset_index(drop=True)
+    df = regularize_hourly_grid(df)
+    df = add_lag_and_rolling_features(df)
 
     feature_cols = [c for c in config.ALL_FEATURES if c in df.columns]
 
     frames = []
-    for city, g in df.groupby("city"):
-        g = g.reset_index(drop=True)
-        aqi_by_timestamp = g.set_index("timestamp")["aqi"]
-        targets = {}
+    for _, g in df.groupby("city", sort=False):
+        g = g.sort_values("timestamp").copy()
         for h in HORIZONS_HOURS:
-            target_times = g["timestamp"] + pd.Timedelta(hours=h)
-            targets[f"target_{h}h"] = target_times.map(aqi_by_timestamp)
-        target_df = pd.DataFrame(targets)
-        combined = pd.concat([g, target_df], axis=1)
-        frames.append(combined)
+            g[f"target_{h}h"] = g["aqi"].shift(-h)
+        frames.append(g)
 
     full = pd.concat(frames, ignore_index=True)
     target_cols = [f"target_{h}h" for h in HORIZONS_HOURS]
 
-    # Historical OpenAQ rows usually lack weather features (temp, humidity, ...).
-    # Impute them with 0 so we can still train on pollutant + time features.
-    # Live OpenWeather rows will have real values and override the zeros.
-    for col in feature_cols:
-        if col in full.columns:
-            full[col] = full[col].fillna(0)
-
     full = full.dropna(subset=target_cols).reset_index(drop=True)
-    # Also drop any remaining rows that still lack essential non-weather features
-    essential = [c for c in feature_cols if c not in config.WEATHER_FEATURES]
-    full = full.dropna(subset=essential).reset_index(drop=True)
 
     X = full[feature_cols]
     y = full[target_cols]
+    X.index = pd.DatetimeIndex(full["timestamp"], name="timestamp")
+    y.index = X.index
     return X, y, feature_cols
 
 
