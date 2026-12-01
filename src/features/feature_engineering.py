@@ -23,7 +23,7 @@ def add_time_features(df: pd.DataFrame, timestamp_col: str = "timestamp") -> pd.
     df["day"] = ts.dt.day
     df["month"] = ts.dt.month
     df["day_of_week"] = ts.dt.dayofweek
-    df["is_weekend"] = df["day_of_week"].isin([4, 5]).astype(int)  # Fri/Sat weekend in Pakistan
+    df["is_weekend"] = df["day_of_week"].isin([5, 6]).astype(int)
     df["day_of_year"] = ts.dt.dayofyear
     return df
 

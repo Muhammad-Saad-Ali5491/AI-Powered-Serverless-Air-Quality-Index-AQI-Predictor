@@ -49,6 +49,16 @@ def test_add_time_features_columns_present():
     assert df["hour"].between(0, 23).all()
 
 
+def test_is_weekend_is_true_only_on_saturday_and_sunday():
+    df = pd.DataFrame(
+        {"timestamp": pd.date_range("2026-01-02", periods=7, freq="D", tz="UTC")}
+    )
+
+    features = add_time_features(df)
+
+    assert features["is_weekend"].tolist() == [0, 1, 1, 0, 0, 0, 0]
+
+
 def test_add_aqi_column_produces_values():
     df = add_aqi_column(make_raw_df(5))
     assert "aqi" in df.columns
