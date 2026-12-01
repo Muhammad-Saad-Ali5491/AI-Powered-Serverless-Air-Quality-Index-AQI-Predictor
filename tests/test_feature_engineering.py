@@ -67,6 +67,21 @@ def test_add_lag_and_rolling_features_shapes():
     assert pd.notna(df.iloc[25]["aqi_lag_24h"])
 
 
+def test_30_hour_gap_keeps_24_hour_lag_missing():
+    timestamps = [
+        *pd.date_range("2026-01-01", periods=10, freq="h", tz="UTC"),
+        *pd.date_range("2026-01-02T16:00:00Z", periods=10, freq="h"),
+    ]
+    df = pd.DataFrame(
+        {"city": "Lahore", "timestamp": timestamps, "aqi": range(len(timestamps))}
+    )
+
+    features = add_lag_and_rolling_features(df)
+    after_gap = features.loc[features["timestamp"] == pd.Timestamp("2026-01-02T16:00:00Z")].iloc[0]
+
+    assert pd.isna(after_gap["aqi_lag_24h"])
+
+
 def test_build_feature_table_end_to_end_no_nans_in_target():
     raw = make_raw_df(80)
     features = build_feature_table(raw)
