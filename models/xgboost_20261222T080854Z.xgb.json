@@ -1,0 +1,8 @@
+{
+  "format": "xgboost-native",
+  "estimators": [
+    "xgboost_20261222T080854Z_0.json",
+    "xgboost_20261222T080854Z_1.json",
+    "xgboost_20261222T080854Z_2.json"
+  ]
+}
